@@ -26,6 +26,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Executors;
 
@@ -58,8 +59,11 @@ public class BridgeService extends Service {
         while (isRunning) {
             try {
                 SharedPreferences prefs = getSharedPreferences("BridgePrefs", MODE_PRIVATE);
-                String serverUrl = prefs.getString("serverUrl", "");
-                String apiKey = prefs.getString("apiKey", "INTERCOM_SYNC_2026");
+                String serverUrl = prefs.getString("serverUrl", "").trim();
+                if (serverUrl.endsWith("/")) {
+                    serverUrl = serverUrl.substring(0, serverUrl.length() - 1);
+                }
+                String apiKey = prefs.getString("apiKey", "INTERCOM_SYNC_2026").trim();
                 int simSyriatel = prefs.getInt("simSyriatel", 0);
                 int simMtn = prefs.getInt("simMtn", 1);
 
@@ -77,7 +81,7 @@ public class BridgeService extends Service {
                                 String phone = sms.getString("phone");
                                 String msg = sms.getString("message");
 
-                                sendSms(phone, msg);
+                                sendSms(phone, msg, simSyriatel);
                                 httpPost(serverUrl + "/api/bridge/confirm-sms", "{\"key\":\"" + apiKey + "\",\"smsId\":" + smsId + "}");
                             }
                         }
@@ -108,10 +112,26 @@ public class BridgeService extends Service {
         }
     }
 
-    private void sendSms(String phone, String message) {
+    private void sendSms(String phone, String message, int slotIndex) {
+        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) return;
         try {
             SmsManager smsManager = SmsManager.getDefault();
-            smsManager.sendTextMessage(phone, null, message, null, null);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                SubscriptionManager sm = (SubscriptionManager) getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE);
+                if (sm != null && ActivityCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) {
+                    List<SubscriptionInfo> list = sm.getActiveSubscriptionInfoList();
+                    if (list != null) {
+                        for (SubscriptionInfo info : list) {
+                            if (info.getSimSlotIndex() == slotIndex) {
+                                smsManager = SmsManager.getSmsManagerForSubscriptionId(info.getSubscriptionId());
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            ArrayList<String> parts = smsManager.divideMessage(message);
+            smsManager.sendMultipartTextMessage(phone, null, parts, null, null);
         } catch (Exception ignored) {
         }
     }
@@ -122,7 +142,7 @@ public class BridgeService extends Service {
         TelephonyManager tm = (TelephonyManager) getSystemService(Context.TELEPHONY_SERVICE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             SubscriptionManager sm = (SubscriptionManager) getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE);
-            if (ActivityCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) {
+            if (sm != null && ActivityCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) {
                 List<SubscriptionInfo> list = sm.getActiveSubscriptionInfoList();
                 if (list != null) {
                     for (SubscriptionInfo info : list) {
@@ -185,30 +205,26 @@ public class BridgeService extends Service {
             conn.setRequestMethod("POST");
             conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
             conn.setDoOutput(true);
-            try (OutputStream os = conn.getOutputStream()) {
+            try (OutputStream os = conn.getOutputStream()){
                 os.write(jsonBody.getBytes(StandardCharsets.UTF_8));
-            }
-            conn.getResponseCode();
-        } catch (Exception ignored) {
-        }
-    }
-
-    private void createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "Intercom Bridge Service", NotificationManager.IMPORTANCE_LOW);
-            NotificationManager manager = getSystemService(NotificationManager.class);
-            if (manager != null) manager.createNotificationChannel(channel);
-        }
-    }
-
-    @Override
-    public void onDestroy() {
-        isRunning = false;
-        super.onDestroy();
-    }
-
-    @Override
-    public IBinder onBind(Intent intent) {
-        return null;
-    }
 }
+conn.getResponseCode();
+} catch (Exception ignored) {
+}
+}
+private void createNotificationChannel() {
+if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+NotificationChannel channel = new NotificationChannel(CHANNEL_ID, "Intercom Bridge Service", NotificationManager.IMPORTANCE_LOW);
+NotificationManager manager = getSystemService(NotificationManager.class);
+if (manager != null) manager.createNotificationChannel(channel);
+}
+}
+@Override
+public void onDestroy() {
+isRunning = false;
+super.onDestroy();
+}
+@Override
+public IBinder onBind(Intent intent) {
+return null;
+}}
