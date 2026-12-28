@@ -118,36 +118,10 @@ public class BridgeService extends Service {
         }
     }
 
-    private void sendSms(String phone, String message, int slotIndex) {
+   private void sendSms(String phone, String message, int slotIndex) {
+        updateNotification("جاري إرسال SMS إلى: " + phone);
         try {
-            SmsManager smsManager;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                smsManager = getSystemService(SmsManager.class);
-            } else {
-                smsManager = SmsManager.getDefault();
-            }
-
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                SubscriptionManager sm = (SubscriptionManager) getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE);
-                if (sm != null && ActivityCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) {
-                    List<SubscriptionInfo> list = sm.getActiveSubscriptionInfoList();
-                    if (list != null && !list.isEmpty()) {
-                        int subId = list.get(0).getSubscriptionId();
-                        for (SubscriptionInfo info : list) {
-                            if (info.getSimSlotIndex() == slotIndex) {
-                                subId = info.getSubscriptionId();
-                                break;
-                            }
-                        }
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            smsManager = smsManager.createForSubscriptionId(subId);
-                        } else {
-                            smsManager = SmsManager.getSmsManagerForSubscriptionId(subId);
-                        }
-                    }
-                }
-            }
-
+            SmsManager smsManager = SmsManager.getDefault();
             ArrayList<String> parts = smsManager.divideMessage(message);
             smsManager.sendMultipartTextMessage(phone, null, parts, null, null);
             updateNotification("تم إرسال SMS بنجاح إلى: " + phone);
