@@ -112,28 +112,52 @@ public class BridgeService extends Service {
         }
     }
 
-    private void sendSms(String phone, String message, int slotIndex) {
-        if (ActivityCompat.checkSelfPermission(this, Manifest.permission.SEND_SMS) != PackageManager.PERMISSION_GRANTED) return;
+  private void sendSms(String phone, String message, int slotIndex) {
         try {
-            SmsManager smsManager = SmsManager.getDefault();
+            SmsManager smsManager;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                smsManager = getSystemService(SmsManager.class);
+            } else {
+                smsManager = SmsManager.getDefault();
+            }
+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 SubscriptionManager sm = (SubscriptionManager) getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE);
                 if (sm != null && ActivityCompat.checkSelfPermission(this, Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED) {
                     List<SubscriptionInfo> list = sm.getActiveSubscriptionInfoList();
-                    if (list != null) {
+                    if (list != null && !list.isEmpty()) {
+                        int subId = list.get(0).getSubscriptionId();
                         for (SubscriptionInfo info : list) {
                             if (info.getSimSlotIndex() == slotIndex) {
-                                smsManager = SmsManager.getSmsManagerForSubscriptionId(info.getSubscriptionId());
+                                subId = info.getSubscriptionId();
                                 break;
                             }
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            smsManager = smsManager.createForSubscriptionId(subId);
+                        } else {
+                            smsManager = SmsManager.getSmsManagerForSubscriptionId(subId);
                         }
                     }
                 }
             }
+
             ArrayList<String> parts = smsManager.divideMessage(message);
             smsManager.sendMultipartTextMessage(phone, null, parts, null, null);
-        } catch (Exception ignored) {
+            updateNotification("تم إرسال SMS بنجاح إلى: " + phone);
+        } catch (Exception e) {
+            updateNotification("فشل إرسال SMS: " + e.getMessage());
         }
+    }
+
+    private void updateNotification(String text) {
+        Notification notification = new Notification.Builder(this, CHANNEL_ID)
+                .setContentTitle("بوابة توزيع الرصيد نشطة")
+                .setContentText(text)
+                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .build();
+        NotificationManager manager = getSystemService(NotificationManager.class);
+        if (manager != null) manager.notify(1, notification);
     }
 
     private void executeUssd(String serverUrl, String apiKey, long txId, String ussdCode, int slotIndex) {
