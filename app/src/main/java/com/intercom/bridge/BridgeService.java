@@ -40,7 +40,7 @@ public class BridgeService extends Service {
         createNotificationChannel();
         Notification notification = new Notification.Builder(this, CHANNEL_ID)
                 .setContentTitle("بوابة توزيع الرصيد نشطة")
-                .setContentText("جاري مراقبة طلبات التحويل ورسائل OTP...")
+                .setContentText("جاري الاتصال بالسيرفر...")
                 .setSmallIcon(android.R.drawable.ic_dialog_info)
                 .build();
         startForeground(1, notification);
@@ -56,6 +56,7 @@ public class BridgeService extends Service {
     }
 
     private void pollLoop() {
+        boolean firstSuccess = false;
         while (isRunning) {
             try {
                 SharedPreferences prefs = getSharedPreferences("BridgePrefs", MODE_PRIVATE);
@@ -67,12 +68,17 @@ public class BridgeService extends Service {
                 int simSyriatel = prefs.getInt("simSyriatel", 0);
                 int simMtn = prefs.getInt("simMtn", 1);
 
-                if (!serverUrl.isEmpty()) {
+                if (serverUrl.isEmpty()) {
+                    updateNotification("خطأ: رابط السيرفر فارغ!");
+                } else {
                     String response = httpGet(serverUrl + "/api/bridge/tasks?key=" + apiKey);
                     if (response != null) {
+                        if (!firstSuccess) {
+                            updateNotification("متصل بالسيرفر بنجاح - بانتظار الطلبات");
+                            firstSuccess = true;
+                        }
                         JSONObject json = new JSONObject(response);
 
-                        // 1. معالجة طابور الرسائل (OTP وتأكيدات)
                         JSONArray smsTasks = json.optJSONArray("smsTasks");
                         if (smsTasks != null) {
                             for (int i = 0; i < smsTasks.length(); i++) {
@@ -86,7 +92,6 @@ public class BridgeService extends Service {
                             }
                         }
 
-                        // 2. معالجة طابور تحويل الرصيد (USSD)
                         JSONArray ussdTasks = json.optJSONArray("ussdTasks");
                         if (ussdTasks != null) {
                             for (int i = 0; i < ussdTasks.length(); i++) {
@@ -103,9 +108,9 @@ public class BridgeService extends Service {
                         }
                     }
                 }
-          } catch (Exception e) {
-    updateNotification("خطأ في الحلقة: " + e.getMessage());
-}
+            } catch (Exception e) {
+                updateNotification("خطأ: " + e.getMessage());
+            }
             try {
                 Thread.sleep(4000);
             } catch (InterruptedException ignored) {
@@ -113,7 +118,7 @@ public class BridgeService extends Service {
         }
     }
 
-  private void sendSms(String phone, String message, int slotIndex) {
+    private void sendSms(String phone, String message, int slotIndex) {
         try {
             SmsManager smsManager;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -189,50 +194,51 @@ public class BridgeService extends Service {
                         String reply = response != null ? response.toString() : "تم التنفيذ";
                         boolean failed = reply.contains("غير كاف") || reply.contains("خطأ") || reply.contains("فشل") || reply.contains("فشلت");
                         String status = failed ? "rejected" : "completed";
+                        String safeReply = reply.replace("\"", "'");
+                        String body = "{\"key\":\"" + apiKey + "\",\"txId\":" + txId + ",\"status\":\"" + status + "\",\"note\":\"" + safeReply + "\"}";
                         Executors.newSingleThreadExecutor().execute(() ->
-                                httpPost(serverUrl + "/api/bridge/confirm-tx",
-                                        "{\"key\":\"" + apiKey + "\",\"txId\":" + txId + ",\"status\":\"" + status + "\",\"note\":\"" + reply.replace("\"", "'") + "\"}")
+                                httpPost(serverUrl + "/api/bridge/confirm-tx", body)
                         );
                     }
 
                     @Override
                     public void onReceiveUssdResponseFailed(TelephonyManager telephonyManager, String request, int failureCode) {
+                        String body = "{\"key\":\"" + apiKey + "\",\"txId\":" + txId + ",\"status\":\"rejected\",\"note\":\"USSD Error " + failureCode + "\"}";
                         Executors.newSingleThreadExecutor().execute(() ->
-                                httpPost(serverUrl + "/api/bridge/confirm-tx",
-                                        "{\"key\":\"" + apiKey + "\",\"txId\":" + txId + ",\"status\":\"rejected\",\"note\":\"فشل تنفيذ كود USSD (" + failureCode + ")\"}")
-                        );
-                    }
-                }, new Handler(Looper.getMainLooper()));
-            }
-        });
-    }
-
-    private String httpGet(String urlStr) {
-        try {
-            HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(5000);
-            conn.setReadTimeout(5000);
-            BufferedReader in = new BufferedReader(new InputStreamReader(conn.getInputStream()));
-            StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = in.readLine()) != null) sb.append(line);
-            in.close();
-            return sb.toString();
-      } catch (Exception e) {
-    updateNotification("فشل الاتصال بالسيرفر: " + e.getMessage());
-    return null;
+httpPost(serverUrl + "/api/bridge/confirm-tx", body)
+);
 }
-    }
-
-    private void httpPost(String urlStr, String jsonBody) {
-        try {
-            HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
-            conn.setRequestMethod("POST");
-            conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
-            conn.setDoOutput(true);
-            try (OutputStream os = conn.getOutputStream()){
-                os.write(jsonBody.getBytes(StandardCharsets.UTF_8));
+}, new Handler(Looper.getMainLooper()));
+}
+});
+}
+private String httpGet(String urlStr) {
+try {
+HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+conn.setRequestMethod("GET");
+conn.setConnectTimeout(30000);
+conn.setReadTimeout(30000);
+BufferedReader in = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+StringBuilder sb = new StringBuilder();
+String line;
+while ((line = in.readLine()) != null) sb.append(line);
+in.close();
+return sb.toString();
+} catch (Exception e) {
+updateNotification("تعذر الاتصال: " + e.getMessage());
+return null;
+}
+}
+private void httpPost(String urlStr, String jsonBody) {
+try {
+HttpURLConnection conn = (HttpURLConnection) new URL(urlStr).openConnection();
+conn.setRequestMethod("POST");
+conn.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+conn.setConnectTimeout(30000);
+conn.setReadTimeout(30000);
+conn.setDoOutput(true);
+try (OutputStream os = conn.getOutputStream()) {
+os.write(jsonBody.getBytes(StandardCharsets.UTF_8));
 }
 conn.getResponseCode();
 } catch (Exception ignored) {
@@ -253,4 +259,5 @@ super.onDestroy();
 @Override
 public IBinder onBind(Intent intent) {
 return null;
-}}
+}
+}
