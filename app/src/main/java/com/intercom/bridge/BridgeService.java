@@ -103,8 +103,9 @@ public class BridgeService extends Service {
                         }
                     }
                 }
-            } catch (Exception ignored) {
-            }
+          } catch (Exception e) {
+    updateNotification("خطأ في الحلقة: " + e.getMessage());
+}
             try {
                 Thread.sleep(4000);
             } catch (InterruptedException ignored) {
@@ -218,9 +219,10 @@ public class BridgeService extends Service {
             while ((line = in.readLine()) != null) sb.append(line);
             in.close();
             return sb.toString();
-        } catch (Exception e) {
-            return null;
-        }
+      } catch (Exception e) {
+    updateNotification("فشل الاتصال بالسيرفر: " + e.getMessage());
+    return null;
+}
     }
 
     private void httpPost(String urlStr, String jsonBody) {
